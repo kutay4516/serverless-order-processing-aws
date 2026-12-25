@@ -1,0 +1,7 @@
+{
+  "orderId": "ORD-T3-LOW-STOCK",
+  "customerId": "CUST-101",
+  "items": [{"productId": "P300", "quantity": 8}],
+  "paymentMethod": "CREDIT_CARD",
+  "deliveryType": "STANDARD"
+}

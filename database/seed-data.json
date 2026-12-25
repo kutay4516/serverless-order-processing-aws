@@ -1,0 +1,11 @@
+{
+  "customers": [
+    {"customerId": "CUST-101", "name": "Alex Example", "eligible": true},
+    {"customerId": "CUST-BLOCKED", "name": "Blocked Example", "eligible": false}
+  ],
+  "products": [
+    {"productId": "P100", "name": "Wireless Headphones", "unitPrice": "240.00", "availableQuantity": 25},
+    {"productId": "P200", "name": "USB-C Hub", "unitPrice": "100.00", "availableQuantity": 50},
+    {"productId": "P300", "name": "Portable SSD", "unitPrice": "75.00", "availableQuantity": 3}
+  ]
+}

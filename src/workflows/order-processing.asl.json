@@ -1,0 +1,143 @@
+{
+  "Comment": "Event-driven order workflow. EventBridge supplies the source S3 bucket and key.",
+  "StartAt": "LoadOrder",
+  "States": {
+    "LoadOrder": {
+      "Type": "Task",
+      "Resource": "${LoadOrderFunctionArn}",
+      "Parameters": {"bucket.$": "$.bucket", "key.$": "$.key"},
+      "ResultPath": "$.loaded",
+      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 3}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "Next": "WorkflowFailed"}],
+      "Next": "ValidateOrder"
+    },
+    "ValidateOrder": {
+      "Type": "Task",
+      "Resource": "${ValidateOrderFunctionArn}",
+      "Parameters": {"order.$": "$.loaded.order"},
+      "ResultPath": "$.validation",
+      "Next": "IsOrderValid"
+    },
+    "IsOrderValid": {
+      "Type": "Choice",
+      "Choices": [{"Variable": "$.validation.valid", "BooleanEquals": true, "Next": "ClaimOrder"}],
+      "Default": "MarkRejected"
+    },
+    "ClaimOrder": {
+      "Type": "Task",
+      "Resource": "${ClaimOrderFunctionArn}",
+      "ResultPath": "$.claim",
+      "Next": "IsDuplicate"
+    },
+    "IsDuplicate": {
+      "Type": "Choice",
+      "Choices": [{"Variable": "$.claim.duplicate", "BooleanEquals": true, "Next": "DuplicateOrder"}],
+      "Default": "CheckCustomerAndProducts"
+    },
+    "CheckCustomerAndProducts": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "CheckCustomer",
+          "States": {
+            "CheckCustomer": {"Type": "Task", "Resource": "${CheckCustomerFunctionArn}", "Parameters": {"order.$": "$.loaded.order"}, "End": true}
+          }
+        },
+        {
+          "StartAt": "CheckProducts",
+          "States": {
+            "CheckProducts": {
+              "Type": "Map",
+              "ItemsPath": "$.loaded.order.items",
+              "MaxConcurrency": 20,
+              "ItemSelector": {"item.$": "$$.Map.Item.Value"},
+              "ItemProcessor": {
+                "ProcessorConfig": {"Mode": "INLINE"},
+                "StartAt": "CheckProduct",
+                "States": {"CheckProduct": {"Type": "Task", "Resource": "${CheckProductFunctionArn}", "End": true}}
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultSelector": {"customer.$": "$[0]", "products.$": "$[1]"},
+      "ResultPath": "$.checks",
+      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 2}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "MarkRejected"}],
+      "Next": "EvaluateChecks"
+    },
+    "EvaluateChecks": {
+      "Type": "Task",
+      "Resource": "${EvaluateChecksFunctionArn}",
+      "Parameters": {"checks.$": "$.checks"},
+      "ResultPath": "$.evaluation",
+      "Next": "CheckEligibilityAndAvailability"
+    },
+    "CheckEligibilityAndAvailability": {
+      "Type": "Choice",
+      "Choices": [
+        {"Variable": "$.evaluation.eligible", "BooleanEquals": false, "Next": "MarkRejected"},
+        {"Variable": "$.evaluation.available", "BooleanEquals": false, "Next": "MarkRejected"}
+      ],
+      "Default": "CalculateTotal"
+    },
+    "CalculateTotal": {
+      "Type": "Task",
+      "Resource": "${CalculateTotalFunctionArn}",
+      "ResultPath": "$.pricing",
+      "Next": "SaveOrderSnapshot"
+    },
+    "SaveOrderSnapshot": {
+      "Type": "Task",
+      "Resource": "${SaveOrderSnapshotFunctionArn}",
+      "ResultPath": "$.snapshot",
+      "Next": "ProcessPayment"
+    },
+    "ProcessPayment": {
+      "Type": "Task",
+      "Resource": "${ProcessPaymentFunctionArn}",
+      "ResultPath": "$.payment",
+      "Retry": [{"ErrorEquals": ["PaymentTransientError", "Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"], "IntervalSeconds": 1, "BackoffRate": 2, "MaxAttempts": 2}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "MarkRejected"}],
+      "Next": "UpdateInventory"
+    },
+    "UpdateInventory": {
+      "Type": "Task",
+      "Resource": "${UpdateInventoryFunctionArn}",
+      "ResultPath": "$.inventory",
+      "Retry": [{"ErrorEquals": ["InventoryTransientError", "Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 2}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.failure", "Next": "CompensatePayment"}],
+      "Next": "FinalizeOrder"
+    },
+    "CompensatePayment": {
+      "Type": "Task",
+      "Resource": "${RefundPaymentFunctionArn}",
+      "ResultPath": "$.refund",
+      "Next": "MarkRejected"
+    },
+    "FinalizeOrder": {
+      "Type": "Task",
+      "Resource": "${FinalizeOrderFunctionArn}",
+      "ResultPath": "$.final",
+      "Next": "NotifyCustomer"
+    },
+    "MarkRejected": {
+      "Type": "Task",
+      "Resource": "${RejectOrderFunctionArn}",
+      "ResultPath": "$.final",
+      "Next": "NotifyCustomer"
+    },
+    "NotifyCustomer": {
+      "Type": "Task",
+      "Resource": "${NotifyCustomerFunctionArn}",
+      "ResultPath": "$.notification",
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.notificationError", "Next": "NotificationFailureHandled"}],
+      "Next": "OrderComplete"
+    },
+    "NotificationFailureHandled": {"Type": "Pass", "Result": {"notificationStatus": "FAILED; order result remains persisted"}, "ResultPath": "$.notification", "Next": "OrderComplete"},
+    "DuplicateOrder": {"Type": "Succeed", "Comment": "Existing orderId: no second payment or inventory update."},
+    "OrderComplete": {"Type": "Succeed"},
+    "WorkflowFailed": {"Type": "Fail", "Error": "OrderWorkflowFailed", "Cause": "Order file could not be loaded from S3."}
+  }
+}

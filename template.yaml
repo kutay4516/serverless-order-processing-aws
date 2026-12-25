@@ -1,0 +1,294 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless order processing and scheduled reporting for SE 4458 Assignment 3.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    CodeUri: src/lambdas/
+    MemorySize: 256
+    Timeout: 30
+    Environment:
+      Variables:
+        ORDERS_TABLE: !Ref OrdersTable
+        CUSTOMERS_TABLE: !Ref CustomersTable
+        PRODUCTS_TABLE: !Ref ProductsTable
+        ORDER_ITEMS_TABLE: !Ref OrderItemsTable
+        INVENTORY_LEDGER_TABLE: !Ref InventoryLedgerTable
+        REPORTS_BUCKET: !Ref OrdersBucket
+        REPORT_PERIOD_HOURS: '24'
+
+Resources:
+  OrdersBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'order-workflows-${AWS::AccountId}-${AWS::Region}'
+      VersioningConfiguration: {Status: Enabled}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      NotificationConfiguration:
+        EventBridgeConfiguration: {EventBridgeEnabled: true}
+
+  CustomersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-Customers'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: customerId, AttributeType: S}]
+      KeySchema: [{AttributeName: customerId, KeyType: HASH}]
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  ProductsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-Products'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: productId, AttributeType: S}]
+      KeySchema: [{AttributeName: productId, KeyType: HASH}]
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-Orders'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: orderId, AttributeType: S}]
+      KeySchema: [{AttributeName: orderId, KeyType: HASH}]
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  OrderItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-OrderItems'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: orderId, AttributeType: S}
+        - {AttributeName: productId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: orderId, KeyType: HASH}
+        - {AttributeName: productId, KeyType: RANGE}
+
+  InventoryLedgerTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-InventoryLedger'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: orderId, AttributeType: S}
+        - {AttributeName: productId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: orderId, KeyType: HASH}
+        - {AttributeName: productId, KeyType: RANGE}
+
+  ApplicationLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: OrderApplicationDataAndLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Scan, dynamodb:BatchWriteItem, dynamodb:TransactWriteItems]
+                Resource:
+                  - !GetAtt CustomersTable.Arn
+                  - !GetAtt ProductsTable.Arn
+                  - !GetAtt OrdersTable.Arn
+                  - !GetAtt OrderItemsTable.Arn
+                  - !GetAtt InventoryLedgerTable.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${OrdersBucket.Arn}/*'
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*'
+
+  LoadOrderFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.load_order, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Load order JSON from S3}}
+  ValidateOrderFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.validate_order, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Validate order structure and values}}
+  ClaimOrderFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.claim_order, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Claim orderId once for idempotent processing}}
+  CheckCustomerFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.check_customer, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Read customer eligibility from DynamoDB}}
+  CheckProductFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.check_product, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Read price and availability from DynamoDB}}
+  EvaluateChecksFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.evaluate_checks, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Combine customer and product checks}}
+  CalculateTotalFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.calculate_total, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Snapshot prices and calculate discount and delivery}}
+  SaveOrderSnapshotFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.save_order_snapshot, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Persist order price and item snapshots}}
+  ProcessPaymentFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.process_payment, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Simulate payment with retryable and permanent outcomes}}
+  UpdateInventoryFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.update_inventory, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Atomically decrement stock and write idempotency ledger}}
+  FinalizeOrderFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.finalize_order, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Persist confirmed order and payment reference}}
+  RejectOrderFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.reject_order, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Persist rejected order and reason}}
+  RefundPaymentFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.refund_payment, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Simulate compensation after inventory failure}}
+  NotifyCustomerFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.notify_customer, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Simulate customer notification}}
+  GenerateReportFunction: {Type: AWS::Serverless::Function, Properties: {Handler: app.generate_report, Role: !GetAtt ApplicationLambdaRole.Arn, Description: Summarize processed orders and store report in S3}}
+
+  WorkflowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/vendedlogs/states/${AWS::StackName}-orders', RetentionInDays: 14}
+  ReportLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/vendedlogs/states/${AWS::StackName}-reports', RetentionInDays: 14}
+
+  WorkflowRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: states.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: InvokeOrderLambdasAndWriteExecutionLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt LoadOrderFunction.Arn
+                  - !GetAtt ValidateOrderFunction.Arn
+                  - !GetAtt ClaimOrderFunction.Arn
+                  - !GetAtt CheckCustomerFunction.Arn
+                  - !GetAtt CheckProductFunction.Arn
+                  - !GetAtt EvaluateChecksFunction.Arn
+                  - !GetAtt CalculateTotalFunction.Arn
+                  - !GetAtt SaveOrderSnapshotFunction.Arn
+                  - !GetAtt ProcessPaymentFunction.Arn
+                  - !GetAtt UpdateInventoryFunction.Arn
+                  - !GetAtt FinalizeOrderFunction.Arn
+                  - !GetAtt RejectOrderFunction.Arn
+                  - !GetAtt RefundPaymentFunction.Arn
+                  - !GetAtt NotifyCustomerFunction.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogDelivery, logs:GetLogDelivery, logs:UpdateLogDelivery, logs:DeleteLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:DescribeResourcePolicies, logs:DescribeLogGroups]
+                Resource: '*'
+
+  OrderProcessingStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub '${AWS::StackName}-order-processing'
+      Type: STANDARD
+      Role: !GetAtt WorkflowRole.Arn
+      DefinitionUri: src/workflows/order-processing.asl.json
+      DefinitionSubstitutions:
+        LoadOrderFunctionArn: !GetAtt LoadOrderFunction.Arn
+        ValidateOrderFunctionArn: !GetAtt ValidateOrderFunction.Arn
+        ClaimOrderFunctionArn: !GetAtt ClaimOrderFunction.Arn
+        CheckCustomerFunctionArn: !GetAtt CheckCustomerFunction.Arn
+        CheckProductFunctionArn: !GetAtt CheckProductFunction.Arn
+        EvaluateChecksFunctionArn: !GetAtt EvaluateChecksFunction.Arn
+        CalculateTotalFunctionArn: !GetAtt CalculateTotalFunction.Arn
+        SaveOrderSnapshotFunctionArn: !GetAtt SaveOrderSnapshotFunction.Arn
+        ProcessPaymentFunctionArn: !GetAtt ProcessPaymentFunction.Arn
+        UpdateInventoryFunctionArn: !GetAtt UpdateInventoryFunction.Arn
+        FinalizeOrderFunctionArn: !GetAtt FinalizeOrderFunction.Arn
+        RejectOrderFunctionArn: !GetAtt RejectOrderFunction.Arn
+        RefundPaymentFunctionArn: !GetAtt RefundPaymentFunction.Arn
+        NotifyCustomerFunctionArn: !GetAtt NotifyCustomerFunction.Arn
+      Logging:
+        Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !Sub '${WorkflowLogGroup.Arn}:*'}}]
+        IncludeExecutionData: true
+        Level: ALL
+
+  ReportWorkflowRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: states.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: InvokeReportLambdaAndWriteExecutionLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt GenerateReportFunction.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogDelivery, logs:GetLogDelivery, logs:UpdateLogDelivery, logs:DeleteLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:DescribeResourcePolicies, logs:DescribeLogGroups]
+                Resource: '*'
+
+  ScheduledReportingStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub '${AWS::StackName}-scheduled-reporting'
+      Type: STANDARD
+      Role: !GetAtt ReportWorkflowRole.Arn
+      DefinitionUri: src/workflows/scheduled-reporting.asl.json
+      DefinitionSubstitutions: {GenerateReportFunctionArn: !GetAtt GenerateReportFunction.Arn}
+      Logging:
+        Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !Sub '${ReportLogGroup.Arn}:*'}}]
+        IncludeExecutionData: true
+        Level: ALL
+
+  OrderEventRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: StartOrderWorkflow
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement: [{Effect: Allow, Action: states:StartExecution, Resource: !Ref OrderProcessingStateMachine}]
+
+  OrderUploadRule:
+    Type: AWS::Events::Rule
+    DependsOn: OrdersBucket
+    Properties:
+      Description: Start the order workflow only for JSON files uploaded under orders/.
+      State: ENABLED
+      EventPattern:
+        source: [aws.s3]
+        detail-type: [Object Created]
+        detail:
+          bucket: {name: [!Ref OrdersBucket]}
+          object: {key: [{wildcard: 'orders/*.json'}]}
+      Targets:
+        - Id: StartOrderWorkflow
+          Arn: !Ref OrderProcessingStateMachine
+          RoleArn: !GetAtt OrderEventRole.Arn
+          InputTransformer:
+            InputPathsMap: {bucket: $.detail.bucket.name, key: $.detail.object.key}
+            InputTemplate: '{"bucket":<bucket>,"key":<key>}'
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: scheduler.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: StartScheduledReportWorkflow
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement: [{Effect: Allow, Action: states:StartExecution, Resource: !Ref ScheduledReportingStateMachine}]
+
+  ReportingSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${AWS::StackName}-report-every-five-minutes'
+      Description: Assignment demonstration schedule; report covers the last 24 hours.
+      State: ENABLED
+      ScheduleExpression: rate(5 minutes)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: {Mode: OFF}
+      Target:
+        Arn: !Ref ScheduledReportingStateMachine
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{"periodHours":24}'
+
+Outputs:
+  OrdersBucketName: {Description: Upload incoming orders to orders/ in this bucket, Value: !Ref OrdersBucket}
+  OrderStateMachineArn: {Value: !Ref OrderProcessingStateMachine}
+  ReportStateMachineArn: {Value: !Ref ScheduledReportingStateMachine}
+  CustomersTableName: {Value: !Ref CustomersTable}
+  ProductsTableName: {Value: !Ref ProductsTable}
+  OrdersTableName: {Value: !Ref OrdersTable}
+  OrderItemsTableName: {Value: !Ref OrderItemsTable}

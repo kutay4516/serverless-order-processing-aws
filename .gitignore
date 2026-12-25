@@ -1,0 +1,11 @@
+﻿.env
+.env.*
+!.env.example
+.aws-sam/
+.venv/
+__pycache__/
+*.py[cod]
+*.zip
+coverage/
+.DS_Store
+Thumbs.db

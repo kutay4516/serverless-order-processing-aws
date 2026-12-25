@@ -1,0 +1,7 @@
+{
+  "orderId": "ORD-T10-PRICE-SNAPSHOT",
+  "customerId": "CUST-101",
+  "items": [{"productId": "P200", "quantity": 2}],
+  "paymentMethod": "CREDIT_CARD",
+  "deliveryType": "STANDARD"
+}

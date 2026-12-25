@@ -1,0 +1,8 @@
+{
+  "orderId": "ORD-T6-RETRY",
+  "customerId": "CUST-101",
+  "items": [{"productId": "P200", "quantity": 1}],
+  "paymentMethod": "CREDIT_CARD",
+  "paymentScenario": "TEMPORARY_FAILURE_ONCE",
+  "deliveryType": "STANDARD"
+}

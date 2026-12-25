@@ -1,0 +1,7 @@
+{
+  "orderId": "ORD-T1-VALID",
+  "customerId": "CUST-101",
+  "items": [{"productId": "P100", "quantity": 1}, {"productId": "P200", "quantity": 1}],
+  "paymentMethod": "CREDIT_CARD",
+  "deliveryType": "STANDARD"
+}

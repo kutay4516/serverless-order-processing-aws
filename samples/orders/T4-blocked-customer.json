@@ -1,0 +1,7 @@
+{
+  "orderId": "ORD-T4-BLOCKED",
+  "customerId": "CUST-BLOCKED",
+  "items": [{"productId": "P200", "quantity": 1}],
+  "paymentMethod": "CREDIT_CARD",
+  "deliveryType": "STANDARD"
+}

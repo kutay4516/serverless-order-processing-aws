@@ -1,0 +1,15 @@
+{
+  "Comment": "Generate and store an order summary for the configured reporting window.",
+  "StartAt": "GenerateReport",
+  "States": {
+    "GenerateReport": {
+      "Type": "Task",
+      "Resource": "${GenerateReportFunctionArn}",
+      "Parameters": {"periodHours": 24},
+      "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"], "IntervalSeconds": 5, "BackoffRate": 2, "MaxAttempts": 3}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "Next": "ReportFailed"}],
+      "End": true
+    },
+    "ReportFailed": {"Type": "Fail", "Error": "ReportGenerationFailed", "Cause": "See Lambda and Step Functions execution logs."}
+  }
+}

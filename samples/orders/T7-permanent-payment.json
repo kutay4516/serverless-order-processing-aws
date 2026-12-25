@@ -1,0 +1,8 @@
+{
+  "orderId": "ORD-T7-DECLINED",
+  "customerId": "CUST-101",
+  "items": [{"productId": "P200", "quantity": 1}],
+  "paymentMethod": "CREDIT_CARD",
+  "paymentScenario": "PERMANENT_FAILURE",
+  "deliveryType": "STANDARD"
+}

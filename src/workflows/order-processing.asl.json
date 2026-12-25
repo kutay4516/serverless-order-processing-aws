@@ -9,12 +9,21 @@
       "ResultPath": "$.loaded",
       "Retry": [{"ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"], "IntervalSeconds": 2, "BackoffRate": 2, "MaxAttempts": 3}],
       "Catch": [{"ErrorEquals": ["States.ALL"], "Next": "WorkflowFailed"}],
+      "Next": "PrepareOrderContext"
+    },
+    "PrepareOrderContext": {
+      "Type": "Pass",
+      "Parameters": {
+        "bucket.$": "$.loaded.bucket",
+        "key.$": "$.loaded.key",
+        "order.$": "$.loaded.order"
+      },
       "Next": "ValidateOrder"
     },
     "ValidateOrder": {
       "Type": "Task",
       "Resource": "${ValidateOrderFunctionArn}",
-      "Parameters": {"order.$": "$.loaded.order"},
+      "Parameters": {"order.$": "$.order"},
       "ResultPath": "$.validation",
       "Next": "IsOrderValid"
     },
@@ -26,6 +35,11 @@
     "ClaimOrder": {
       "Type": "Task",
       "Resource": "${ClaimOrderFunctionArn}",
+      "Parameters": {
+        "order.$": "$.order",
+        "bucket.$": "$.bucket",
+        "key.$": "$.key"
+      },
       "ResultPath": "$.claim",
       "Next": "IsDuplicate"
     },
@@ -40,7 +54,7 @@
         {
           "StartAt": "CheckCustomer",
           "States": {
-            "CheckCustomer": {"Type": "Task", "Resource": "${CheckCustomerFunctionArn}", "Parameters": {"order.$": "$.loaded.order"}, "End": true}
+            "CheckCustomer": {"Type": "Task", "Resource": "${CheckCustomerFunctionArn}", "Parameters": {"order.$": "$.order"}, "End": true}
           }
         },
         {
@@ -48,7 +62,7 @@
           "States": {
             "CheckProducts": {
               "Type": "Map",
-              "ItemsPath": "$.loaded.order.items",
+              "ItemsPath": "$.order.items",
               "MaxConcurrency": 20,
               "ItemSelector": {"item.$": "$$.Map.Item.Value"},
               "ItemProcessor": {

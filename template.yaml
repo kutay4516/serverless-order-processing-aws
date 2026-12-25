@@ -191,7 +191,7 @@ Resources:
         RefundPaymentFunctionArn: !GetAtt RefundPaymentFunction.Arn
         NotifyCustomerFunctionArn: !GetAtt NotifyCustomerFunction.Arn
       Logging:
-        Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !Sub '${WorkflowLogGroup.Arn}:*'}}]
+        Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !GetAtt WorkflowLogGroup.Arn}}]
         IncludeExecutionData: true
         Level: ALL
 
@@ -222,7 +222,7 @@ Resources:
       DefinitionUri: src/workflows/scheduled-reporting.asl.json
       DefinitionSubstitutions: {GenerateReportFunctionArn: !GetAtt GenerateReportFunction.Arn}
       Logging:
-        Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !Sub '${ReportLogGroup.Arn}:*'}}]
+        Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !GetAtt ReportLogGroup.Arn}}]
         IncludeExecutionData: true
         Level: ALL
 

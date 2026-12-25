@@ -4,7 +4,7 @@ Description: Serverless order processing and scheduled reporting for SE 4458 Ass
 
 Globals:
   Function:
-    Runtime: python3.12
+    Runtime: python3.11
     Architectures: [arm64]
     CodeUri: src/lambdas/
     MemorySize: 256
@@ -240,7 +240,6 @@ Resources:
 
   OrderUploadRule:
     Type: AWS::Events::Rule
-    DependsOn: OrdersBucket
     Properties:
       Description: Start the order workflow only for JSON files uploaded under orders/.
       State: ENABLED
@@ -278,7 +277,7 @@ Resources:
       State: ENABLED
       ScheduleExpression: rate(5 minutes)
       ScheduleExpressionTimezone: UTC
-      FlexibleTimeWindow: {Mode: OFF}
+      FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
         Arn: !Ref ScheduledReportingStateMachine
         RoleArn: !GetAtt SchedulerRole.Arn

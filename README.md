@@ -9,6 +9,8 @@ This project implements event-driven order processing and scheduled reporting wi
 
 The AWS SAM template is [template.yaml](template.yaml). The architecture and data flow are in [docs/system-architecture.md](docs/system-architecture.md).
 
+Deployed Lambda handlers use the Boto3 SDK included with the managed Python 3.11 runtime. `database/requirements.txt` is only for running the local seed loader.
+
 ## Repository layout
 
 ```text
@@ -97,7 +99,7 @@ If two customers try to buy the final item, the conditional DynamoDB transaction
 ### Prerequisites
 
 - An AWS account and a configured AWS CLI identity with permission to create SAM/CloudFormation, Lambda, Step Functions, EventBridge, EventBridge Scheduler, S3, DynamoDB, IAM, and CloudWatch resources.
-- AWS SAM CLI and Python 3.12 or newer for the local seed loader.
+- AWS SAM CLI and Python 3.11 for local builds and the seed loader.
 - Choose an AWS region that supports the listed services.
 
 Do not put access keys, passwords, or other credentials in this repository. Use the AWS CLI's normal credential configuration or an approved role.
@@ -114,7 +116,7 @@ sam deploy --guided --stack-name order-workflows --capabilities CAPABILITY_IAM
 Accept the displayed changeset after checking the resources and region. The deployment creates a scheduled workflow that runs every five minutes. After deployment, get the bucket and table names from the CloudFormation stack Outputs. Then seed the demonstration records:
 
 ```powershell
-python -m pip install -r src/lambdas/requirements.txt
+python -m pip install -r database/requirements.txt
 python database/seed_data.py --stack-name order-workflows --region <your-region>
 ```
 
@@ -147,6 +149,7 @@ Inputs, expected outcomes, and evidence instructions are in [docs/test-scenarios
 - An unrecoverable failure after the idempotency claim can leave an order in `PROCESSING` or `PAYMENT_PENDING`; the README documents this recovery limitation, but no automatic lease/reconciliation worker is included.
 - EventBridge and S3 may deliver duplicate events; the workflow's order ID gate and inventory ledger handle repeat submissions for the same order ID.
 - No tax, shipping address, real payment provider, real notification provider, SQS buffering, or production reconciliation is implemented.
+- Lambda uses Python 3.11 to match the local build environment. AWS currently lists its deprecation for June 30, 2027; move to Python 3.12 or later before maintaining this beyond the course timeline.
 
 ## Submission links
 

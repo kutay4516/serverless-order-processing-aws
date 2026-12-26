@@ -151,7 +151,3 @@ Inputs, expected outcomes, and evidence instructions are in [docs/test-scenarios
 - No tax, shipping address, real payment provider, real notification provider, SQS buffering, or production reconciliation is implemented.
 - Lambda uses Python 3.11 to match the local build environment. AWS currently lists its deprecation for June 30, 2027; move to Python 3.12 or later before maintaining this beyond the course timeline.
 
-## Submission links
-
-- GitHub repository: https://github.com/kutay4516/serverless-order-processing-aws
-- Demonstration video: _add the accessible URL after recording the AWS demo_

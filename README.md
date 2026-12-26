@@ -1,7 +1,7 @@
 # Serverless Order Processing with AWS Workflows
 
 SE 4458 — Software for Large Scale Systems, Assignment 3  
-Group A
+Assignment Variant: A
 
 ## Overview
 
